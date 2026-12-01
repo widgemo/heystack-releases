@@ -22,8 +22,8 @@ extras can do exactly what it could before.
 
 | Permission | Lets the token | Careful |
 |---|---|---|
-| **Edit projects** (`projects:write`) | Create and change projects, and their stacks, ports and hosting links | It cannot delete a project, and it cannot change whether tokens may deploy a project (that stays your decision) |
-| **Edit runbook steps (shell access)** (`runbook:write`) | Add, change, delete and reorder the steps a deployment runs, and change a repository's address | **A script step is a shell command that runs on your machine.** A token with this can run any command there. Give it only to a tool you would trust with a login on that machine |
+| **Edit projects** (`projects:write`) | Create and change projects, including their folder on this machine, and their stacks, ports and hosting links | It cannot delete a project, and it cannot change whether tokens may deploy a project (that stays your decision) |
+| **Edit runbook steps (shell access)** (`runbook:write`) | Add, change, delete and reorder the steps a deployment runs, change a repository's address, and connect, change or disconnect a repository's Git Sync | **A script step is a shell command that runs on your machine.** A token with this can run any command there. Give it only to a tool you would trust with a login on that machine |
 | **See deployment output and script commands** (`logs:read`) | Read what each deployment step printed (`stdout`, `stderr`) and the commands of script steps | Build output can contain secrets. Without it, a token still sees whether each step passed, how long it took and its exit code |
 
 A token without `logs:read` gets runs and steps with the output and commands left out. Before this permission existed,
@@ -110,6 +110,9 @@ curl -s -H "Authorization: Bearer $TOKEN" $HEYSTACK/api/v1/runs/RUN_ID
 curl -s -H "Authorization: Bearer $TOKEN" "$HEYSTACK/api/v1/runs/RUN_ID/logs?tail=40"
 curl -s -H "Authorization: Bearer $TOKEN" "$HEYSTACK/api/v1/runs/RUN_ID/logs?stepId=STEP_ID"
 
+# is the machine fit for heavy work? status is ok, warning, critical or unknown (read access is enough)
+curl -s -H "Authorization: Bearer $TOKEN" $HEYSTACK/api/v1/host/health
+
 # start a run of a runbook (deploy access, and the project must allow it); send {}
 curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{}' \
   $HEYSTACK/api/v1/runbooks/RUNBOOK_ID/runs
@@ -151,8 +154,8 @@ Mind these:
   Give **Edit runbook steps** only to an agent you trust like a person with a login there.
 - A token without **See deployment output and script commands** sees the steps but not their commands, also in the
   answer to a call that changed them.
-- Send only the fields you know: an unknown field (for example `sourcePath`, which cannot be set through the API) is
-  a `400`, so a typo does not silently do nothing. `PUT .../steps/order` needs every step id exactly once.
+- Send only the fields you know: an unknown field is
+  a `400`, so a typo does not silently do nothing. Put facts in their own fields, not in `notes`: the folder in `sourcePath`, then the whole lists of stacks, ports, repositories and hosting with `set_project_*` (read the project first, send the full list and its `versions` token as `expected`; an empty list removes everything). `PUT .../steps/order` needs every step id exactly once.
 - A runbook's `enabled` only says whether a push or polling starts a run by itself. You can start a run of a switched-off
   runbook, just as the **Deploy Now** button can.
 - Whether tokens may deploy a project (`allowAgentDeploy`) cannot be changed by an agent token, even one that can edit
@@ -182,16 +185,51 @@ Account**. Check with `claude mcp list`, or ask the agent "which Heystack tools 
 
 | The agent should | Token | Tools it gets |
 |---|---|---|
-| Look at projects, runbooks and runs | **Read only** | `list_projects`, `get_project`, `get_runbook`, `get_run`, `list_runs` |
-| Ship a branch and see why it failed | **Read and deploy** + *See deployment output and script commands* | the above, `start_run`, `get_run_logs` |
-| Also keep project records up to date | add *Edit projects* | `create_project`, `update_project` |
-| Also change what a deployment runs | add *Edit runbook steps (shell access)* | `add_runbook_step`, `update_runbook_step`, `delete_runbook_step`, `reorder_runbook_steps` |
+| Look at projects, runbooks and runs | **Read only** | `list_projects`, `get_project`, `get_runbook`, `get_run`, `list_runs`, `get_served_url`, `get_host_health`, `list_host_processes`, `list_host_events`, `list_host_alerts`, `get_host_metrics`, `get_host_timeline` |
+| Ship a branch and see why it failed | **Read and deploy** + *See deployment output and script commands* | the above, `deploy_and_verify`, `start_run`, `get_run_logs` |
+| Also start, stop or restart a project's processes (for example to save memory) | **Read and deploy** | `start_project`, `stop_project`, `restart_project` |
+| Also keep project records up to date | add *Edit projects* | `create_project`, `update_project`, `set_project_stacks`, `set_project_ports`, `set_project_hosting` (and `set_project_repositories` with *Edit runbook steps*) |
+| Also change what a deployment runs, and connect Git Sync | add *Edit runbook steps (shell access)* | `get_git_sync` (read), `connect_git_sync`, `update_git_sync`, `disconnect_git_sync`, `set_runbook_steps`, `add_runbook_step`, `update_runbook_step`, `delete_runbook_step`, `reorder_runbook_steps` |
+
+**Make the agent ask before it changes anything.** Every tool that changes something should be set to *ask* in your agent's
+permission settings, so you see each call before it runs: `start_run`, `deploy_and_verify`, `start_project`, `stop_project`, `restart_project`,
+`create_project`, `update_project`, `set_project_stacks`, `set_project_ports`, `set_project_hosting`, `set_project_repositories`, `connect_git_sync`, `update_git_sync`, `disconnect_git_sync`, `set_runbook_steps`, `add_runbook_step`, `update_runbook_step`, `delete_runbook_step`, `reorder_runbook_steps`.
+In Claude Code, with the server added as `heystack`, that is in `.claude/settings.json`:
+
+```json
+{ "permissions": { "ask": ["mcp__heystack__start_run", "mcp__heystack__deploy_and_verify", "mcp__heystack__start_project", "mcp__heystack__stop_project", "mcp__heystack__restart_project", "mcp__heystack__create_project", "mcp__heystack__update_project", "mcp__heystack__set_project_stacks", "mcp__heystack__set_project_ports", "mcp__heystack__set_project_hosting", "mcp__heystack__set_project_repositories", "mcp__heystack__connect_git_sync", "mcp__heystack__update_git_sync", "mcp__heystack__disconnect_git_sync", "mcp__heystack__set_runbook_steps", "mcp__heystack__add_runbook_step", "mcp__heystack__update_runbook_step", "mcp__heystack__delete_runbook_step", "mcp__heystack__reorder_runbook_steps"] } }
+```
+
+**Stopping a project** (`stop_project`) is on purpose and not downtime: it shows *Stopped (manual)* with your note and the
+token's name, sends no alert, and `start_project` brings it back (it shows Running once its checks pass). A project that is
+not served on this machine (hosted elsewhere, no local copy) is refused with a sentence; `process` limits the call to one pm2
+process. All three need the project to allow deploying with a token, like `start_run`.
 
 The last row is **shell access** to your machine: a script step is a command Heystack runs there. Give it only to an
 agent you would trust with a login. Deploying still needs the project to allow it (**Settings** tab of the project, or
 **Settings, General, Agent access**), and whether tokens may deploy a project is never something an agent can change.
 
-A typical deployment, as the agent does it: `list_projects` to find the runbook id, `start_run` with that id (answers at
+**Setup advice.** `get_host_health` (and `GET /api/v1/host/health`) also has a `setup` list: a line each for how the machine is set up in a way that makes a freeze or a blind spot likely (no swap or zram, no access to the journal, cloudflared without metrics, low free space for Heystack's data, many dev apps running), with what to do. It is low severity and never changes `status`; mention it to the person when it is relevant. You cannot fix it from here (the commands are for the owner to run), and a check the owner dismissed is not listed.
+
+**Where is a branch served?** `get_served_url` (or `GET /api/v1/projects/{projectId}/served?branch=dev`) gives the address to open. Each entry in `entries` has a `url`, a `kind` (`local-dev`: the branch Heystack deploys and serves on this machine; `production`: a site hosted on Vercel or GitHub Pages), the `branch`, the `commit` currently served (the last successful deployment, a full SHA) and `runtime` (RUNNING, STOPPED, DOWN, STARTING, DEPLOYING or NOT_SERVED, with a reason; empty for a hosted site). A stopped project still gives its url, with state STOPPED and `howToServe` (`start_project`); a down one points at `get_run_logs`. `behindHead` appears, with both SHAs, when the served commit is not the branch head Git Sync last fetched: the newest commit is not deployed yet, and `start_run` deploys it. Leave `branch` out to list every address of the project. When nothing is served the answer is not an error: `served` is false and `notServed.howToServe` says what to do (for example `start_run` on the runbook). It asks GitHub for nothing, so `commit` is what was deployed, not necessarily what is on GitHub. Per-branch previews and waking a sleeping project do not exist yet.
+
+**Check the machine first.** `get_host_health` (or `GET /api/v1/host/health`) says whether the machine is fit for heavy work. `ok`: go ahead. `warning`: use less parallelism (fewer workers, one build at a time) or wait a few minutes and ask again. `critical`: do not start heavy work; wait, ask again in a minute or two and tell the person if it does not clear. `unknown`: health cannot be measured on this machine (a container, host metrics switched off, or nothing sampled yet); proceed normally. `start_run` also answers with a short `host` line, so a deployment never starts blind. `alerts` in the answer lists what Heystack is warning about right now (low memory, memory pressure, a hung task, SD card errors, a flapping network link...), when it started and, for memory, the biggest processes at that moment; an alert keeps the status up until it has cleared.
+
+**See what happened.** `list_host_events` lists what the machine recorded in a window (`range` such as `24h`, or `from` and `to` as ISO times): network link changes, watchdog resets, hung tasks, SD card errors, out-of-memory kills, memory pressure, disk I/O errors, filesystems remounted read-only, thermal throttling, bursts of Cloudflare tunnel reconnects (`tunnel_reconnects`), failed requests through the tunnel (`tunnel_probe_failed`) and boots, with counts and a severity each (as the owner set it). `list_host_alerts` lists the early-warning alerts, active and cleared. Both say in `unavailable` what could not be read: an empty list then means "not measured", not "nothing happened". Events at the same time are not proof that one caused the other.
+
+**See what happened, in order.** `get_host_timeline` with `from` and `to` (ISO times in UTC, up to 30 days apart) merges the gaps in sampling, the excursions (memory, disk, heat), the events, the alerts and the deployments that were running into one list in time order, each with a sentence and a `link` to the Host page at that moment; a deployment's `data.runId` is what `get_run` takes. Start here for "what happened at 7 pm?" or "why did it freeze?", then look closer with `get_host_metrics`. A gap means the host was likely unresponsive or down (or Heystack was not running), not that nothing happened; its `data.cause` says which: `heystack_restart` (Heystack itself restarted, a deploy or a restart, and the host was likely fine), `host_restart` (the machine restarted) or `unknown`. An excursion lists what `coincidedWith` it, ranked by overlap (a deployment step, a pm2 restart, an out-of-memory kill that names a program, marked `direct`): say "coincided with", never "caused", unless it is direct.
+
+**See the numbers.** `get_host_metrics` summarises what the sampler recorded: name up to six `series` (for example `memAvailableBytes`, `psiMemSome`, `swapUsedBytes`, `tempC`; per device `busyPct`, `readAwaitMs`, `rxErrorsPerSec`) and a window (`range` such as `24h`, or `from` and `to`). Each answer has min, avg, max, last, when the peak was, a trend, and `missing` and `longestGap` where nothing was recorded (a gap means the sampler was not running or the machine was stuck, not that the value was zero). Read the summary first. A wrong series name is refused with the list of valid names.
+
+**See what is using the memory.** `list_host_processes` (or `GET /api/v1/host/processes?top=20&range=24h`) lists the programs that use the machine's memory, biggest first: pm2 apps by name and the project they belong to (not just "node"), VS Code server, Claude Code and what it started, browsers, PostgreSQL, Docker and system processes. Names and numbers only, never command lines or paths, and nothing is stopped: you cannot stop a program from here, so tell the user what you found. `pssMb` (shared memory split between the processes sharing it) is the figure to compare; `trend.growing` is true when a program's memory mostly keeps rising over the range, which is how to spot a leak; `suspect` says why something may be left over (its folder is gone, an orphaned browser or test worker). Call it when `get_host_health` says warning or critical because of memory.
+
+**A deploy can finish "deployed, but not healthy".** A runbook can have post-deploy readiness and smoke checks (HTTP only). When the steps worked but the app then fails one, the run's `status` is `DEPLOYED_UNHEALTHY` (not `SUCCESS`, and not `FAILED`: the code is out, the app is not answering as expected). `get_run` (and `GET /api/v1/runs/{runId}`) then has `checks`: every check with its `status` (`PASSED`, `FAILED`, or `SKIPPED` when readiness failed first), what it `expected`, the `httpStatus` and the exact `error` (for example `ECONNREFUSED ... (asked 30 times over 60 s)`, or `HTTP 200 but the page does not contain "Welcome"`). Treat it as a failed deploy: tell the person which check failed, and do not report the work as done. `finished` is true for it, and `get_run_logs` shows the steps' output (the checks are not steps). `checks` is null for a runbook without checks. You cannot change the checks from here (they are set in the web app, `get_runbook` shows them).
+
+**Deploy and check in one call.** `deploy_and_verify` with `projectId` and `branch` (for example `dev`) starts the run of the runbook that watches that branch, waits up to `wait_seconds` (0 to 45, default 45, never longer: calls go through Cloudflare, which cuts a request at about 100 seconds), and answers with `status` (`success`, `failed`, `deployed_unhealthy`, `skipped` or `running`), `runId`, `servedUrl`, `commit`, `failedChecks` (each post-deploy check that failed, with what it expected and the exact error), `failedStep`, `logTail` (the end of the failing step's output; only with the *See deployment output* permission, and only when the run did not succeed) and `next`. A branch no runbook watches is refused with the branches Heystack serves (there are no per-branch previews). If the run has not finished when the wait ends, `status` is `running`: call `deploy_and_verify` again with the same `runId` (it follows that run and starts nothing) or `get_run` with `wait_seconds`. It needs the same access as `start_run` (deploy, and a project that allows deploying with a token), uses the same queue (one run per folder, the newest request wins, an older waiting run ends `skipped`), and is on the list of tools to ask about. For Heystack's own deployment, which restarts Heystack, a call that fails meanwhile is repeated with the `runId` a few seconds later.
+
+**The recommended loop** (the same as the *Copy agent instructions* button on each project page gives, for a repository's `CLAUDE.md` or `AGENTS.md`): work on a feature branch (before heavy test runs or builds call `get_host_health`); merge to the branch Heystack watches (for example `dev`) and push; call `deploy_and_verify` with `projectId` and `branch`, and if `status` is `running` call it again with the same `runId`; on `success` open `servedUrl` in a browser tool if you have one and check the change; on `deployed_unhealthy` or `failed` read `failedChecks`, `failedStep` and `logTail` (or `get_run_logs`), fix on a feature branch, merge and repeat. Stop and tell the person if the same check fails after two fixes. The repository's `docs/agent-workflow.md` has the loop with the token and *ask* rules.
+
+The same loop in separate calls, as an agent without `deploy_and_verify` does it: `list_projects` to find the runbook id, `start_run` with that id (answers at
 once), then `get_run` with `wait_seconds: 45` (the most it waits; a larger value is treated as 45, which keeps the call inside an agent's tool timeout of about 60 seconds) until `finished` is true, then `get_run_logs` if it failed. If the run is
 Heystack's own deployment, Heystack restarts while it runs and the waiting request may fail: ask again a few seconds
 later. When a tool is refused the agent gets the same plain sentence as the `/api/v1` routes give, for example which
@@ -201,6 +239,45 @@ permission to add.
 a policy for `/mcp` with the action *Bypass* (Heystack's own token protects it), or give the agent a Cloudflare service
 token with two more `--header` flags (`CF-Access-Client-Id` and `CF-Access-Client-Secret`). The installing guide has the
 steps.
+
+## Keep the inventory up to date from your repository
+
+Heystack's **inventory** is a map of the accounts, resources and credentials your projects depend on (a Vercel team, a database, an
+API key by name and where its value lives), and of how they connect. An agent working in a repository can read that map before it
+creates anything, and keep it up to date as it works, so nothing is made twice and "what breaks if I rotate this key?" has an answer.
+Heystack never stores a secret value: only names and where each value is kept.
+
+**Set it up (about five minutes):**
+
+1. In Heystack, **Settings, Account**, create a token for the agent. Level **Read only** is enough; tick the two extra permissions
+   **Read the inventory** and **Add to the inventory**. (Add **Edit projects** if the agent should also keep the project's own details
+   up to date. Both inventory permissions are off by default, because the inventory holds login emails and costs.)
+2. Add Heystack to the agent as an MCP server, as in the section above.
+3. Open the project in Heystack, its **Stack** tab, and press **Copy inventory instructions**. Paste the text into the
+   repository's `CLAUDE.md` or `AGENTS.md`. (If your browser will not copy, because Heystack is open on a plain `http://` address, the text is
+   shown for you to select and copy.)
+4. Ask the agent "which accounts and keys does this project use?". It calls `get_project_stack` with the project's id from the text and
+   answers from the inventory.
+
+**What the pasted text tells the agent** (about 20 lines, with the project's Heystack id filled in):
+
+- **Before** it creates an account, a key or a service: look at what is already linked (`get_project_stack`) and search for the name
+  (`search_inventory`), and use what exists.
+- **After** it creates or finds one: log it (`log_account`, `log_resource`, `log_credential`; they are safe to repeat) and link it to
+  the project with `link_items`: a credential the project reads is `consumes` (with the variable it reads it as), one it creates for
+  other projects is `issues`, a resource it runs on is `deployed_to`, another project it needs is `depends_on`. A service on your own
+  network goes in a resource's `address` (a host and port such as `192.168.1.20:11434`).
+- **Before** it rotates, moves or removes something: `find_dependents` lists what depends on it and where each value has to be updated.
+- **Never** put a secret value in chat, a commit, a note or any Heystack field. It records the credential's name and *where* the value is
+  kept. Heystack also refuses text that looks like a key.
+
+**What the text does not contain:** your inventory. It has the project's id and the tool names and nothing else, so it is safe in a
+repository that is public; the accounts, key names and addresses stay in Heystack and the agent reads them with its token.
+
+**What the agent can and cannot do.** With these permissions it can add and link; it cannot delete or archive. Everything it adds is
+marked **added by agent** in the inventory, so you can review it (and the project's history says which token did it). To see each
+change before it happens, set the logging and linking tools to *ask* in your agent's permission settings: `log_account`,
+`log_resource`, `log_credential` and `link_items`.
 
 ## The same with the command line
 

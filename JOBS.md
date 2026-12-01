@@ -26,6 +26,13 @@ Its status is one of:
 | **Overdue** | No success within the interval plus grace. A job that *stops* running ends up here. |
 | **Waiting** | A new job that has not run yet. It gets one full interval. |
 
+**A new project is not "OK" because of a backup that ran before it existed.** A job that covers **every project** backs up what is on
+the machine, so a run that finished before you added a project, or before you set its **local repo path**, cannot have included
+it. For that project the job shows **Not backed up yet** (and when the next run is due) until a run has finished *after* that moment;
+then it is judged like any other job, and if no run comes within the interval plus grace it turns **Overdue** ("Not backed up"). Other
+projects, and jobs that name their projects, are not affected. The job's own status on the Jobs page, and the messages Heystack sends
+about it, are about the job and do not change.
+
 You see it on the **Jobs** page, as a **Backups & jobs** card on each project, as a chip on the project's dashboard
 card, as a **Backup** column on the Status page, and with `heystack jobs`.
 

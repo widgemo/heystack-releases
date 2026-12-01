@@ -16,7 +16,7 @@ macOS and other systems: unpack the package and follow `README.txt` inside it to
 Download `heystack-<version>.tar.gz` and `SHA256SUMS` from https://github.com/widgemo/heystack-releases/releases (no account needed) and check them:
 
 ```bash
-VERSION=0.26.0    # the newest version is at the top of the releases page
+VERSION=0.32.0    # the newest version is at the top of the releases page
 curl -fsSLO https://github.com/widgemo/heystack-releases/releases/download/v$VERSION/heystack-$VERSION.tar.gz
 curl -fsSLO https://github.com/widgemo/heystack-releases/releases/download/v$VERSION/SHA256SUMS
 sha256sum -c SHA256SUMS
@@ -85,11 +85,46 @@ By default Heystack answers on this machine only, which is safest. To open it fr
    ```
 
 5. Sign-in: Heystack asks for your account at that address. You can also put **Cloudflare Access** in front (Zero Trust, Access, Applications). If you do, add a second policy for the path `/webhooks/git` with the action **Bypass** (include **Everyone**): GitHub cannot sign in, and it proves who it is with a signature that Heystack checks.
-   **For an AI agent (Claude Code) through `/mcp`:** Heystack protects `/mcp` with its own access tokens, so if Cloudflare Access sits in front of the address, add another policy for the path `/mcp` with the action **Bypass** (include **Everyone**), the same way as for `/webhooks/git`. Without it Cloudflare answers the agent with a sign-in page and the connection fails. If you would rather not bypass, create a **Service Auth** token in Cloudflare (Zero Trust, Access, Service Auth), add a policy that allows it, and give the agent both headers next to the Heystack token: `claude mcp add --transport http heystack https://heystack.example.com/mcp --header "Authorization: Bearer hsk_..." --header "CF-Access-Client-Id: ..." --header "CF-Access-Client-Secret: ..."`. The public hostname must route `/mcp` to the API port (3001): with one hostname for Heystack that is the setting from step 3; with a separate hostname for the web app, use the API's. Heystack only offers `/mcp` when `HEYSTACK_AUTH=on`. A tool that waits for a deployment (`get_run` with `wait_seconds`) holds one request for up to 45 seconds, within Cloudflare's 100-second limit and Claude Code's tool timeout of about 60 seconds.
+   **For an AI agent (Claude Code) through `/mcp`:** Heystack protects `/mcp` with its own access tokens, so if Cloudflare Access sits in front of the address, add another policy for the path `/mcp` with the action **Bypass** (include **Everyone**), the same way as for `/webhooks/git`. Without it Cloudflare answers the agent with a sign-in page and the connection fails. If you would rather not bypass, create a **Service Auth** token in Cloudflare (Zero Trust, Access, Service Auth), add a policy that allows it, and give the agent both headers next to the Heystack token: `claude mcp add --transport http heystack https://heystack.example.com/mcp --header "Authorization: Bearer hsk_..." --header "CF-Access-Client-Id: ..." --header "CF-Access-Client-Secret: ..."`. The public hostname must route `/mcp` to the API port (3001): with one hostname for Heystack that is the setting from step 3; with a separate hostname for the web app, use the API's. Heystack only offers `/mcp` when `HEYSTACK_AUTH=on`. A tool that waits for a deployment (`get_run` with `wait_seconds`, `deploy_and_verify`) holds one request for up to 45 seconds, within Cloudflare's 100-second limit and Claude Code's tool timeout of about 60 seconds. **Next:** [agent-workflow.md](agent-workflow.md) says how an agent should use the connection (deploy a branch, check it, read the logs on failure), which token to give it and which tools to set to *ask*; each project's page has a **Copy agent instructions** button that makes the block to paste into the repository's `CLAUDE.md` or `AGENTS.md`.
 6. In GitHub, open your repository, **Settings**, **Webhooks**, **Add webhook**: Payload URL `https://heystack.example.com/webhooks/git`, Content type `application/json`, the secret from Heystack's **Git Sync** page (under **Webhook secrets**, press **Reveal secret**; a repository has one secret, shared by all its sync configs), events **Pushes** and **Pull requests**.
 7. Check: run `~/heystack/bin/heystack-doctor` (if the web app and the API have different public addresses, set `HEYSTACK_API_URL=https://...` in the settings file to the API's address, so the doctor checks the one GitHub's webhooks use). Its **Remote access** part says whether Heystack answers at the public address, whether `cloudflared` is running, and whether GitHub's webhooks can get through (and exactly what to change if Cloudflare Access is in the way).
 
 Heystack also catches a push whose webhook did not arrive (it compares with GitHub every few minutes and deploys after a short wait), so a tunnel that was down for a while only delays a deployment.
+
+## Install the web app on a phone (Android)
+
+Heystack's web app can be installed as a real app (Chrome on Android builds a *WebAPK*: its own icon, no browser bar, its own entry in the app list), not just a home-screen shortcut. It needs nothing on your side when you open Heystack on its own address (over `https`, or on `localhost`): open the menu in Chrome and choose **Install app**.
+
+What makes it installable is in the web app: `manifest.webmanifest` (name, `id`, `start_url`, `scope`, `display: standalone`, colours, icons of 192 and 512 pixels and a maskable 512), the icons in `/icons/`, and a service worker (`/sw.js`) that is **network-only and caches nothing**: Heystack shows private data about your machine and projects, so no copy of any of it is ever kept on the phone. The page links the manifest with `crossorigin="use-credentials"`, so behind Cloudflare Access the browser fetches it with its sign-in cookie.
+
+**Behind Cloudflare Access** Google's install service fetches the manifest and the icons itself, with no cookie, so Access must let exactly these paths through. In Cloudflare Zero Trust, Access, Applications, add a policy with the action **Bypass** (include **Everyone**) limited to these exact paths, on each hostname (for example `heystack.example.com` and `heystack-dev.example.com`):
+
+```
+/manifest.webmanifest
+/icons/icon-192.png
+/icons/icon-512.png
+/icons/icon-maskable-512.png
+```
+
+`/sw.js` is not needed: the browser fetches the worker with its own cookie. Everything else stays behind the sign-in. Use the exact paths, not `/icons/*`. If the web app is served by `vite preview` or `vite` (as the live and dev copies are, under pm2), a file that does not exist answers `404`, not the app's page, so a typo in a path cannot look like a working one.
+
+**Check it.** In Chrome (desktop is enough), open Heystack, press F12, **Application**, **Manifest**: there should be no errors or warnings, the identity shows `id` `/`, the three icons show their previews, and under *Installability* it says the page can be installed (the list is empty). **Application**, **Service workers** shows `/sw.js` as activated. Then check the bypass from any machine (no cookie): every line must say `200` with the type shown, and the last two must say `302` (Access still protects everything else) or `404` for a file that does not exist after the bypass is in:
+
+```bash
+for host in heystack.example.com heystack-dev.example.com; do
+  for path in /manifest.webmanifest /icons/icon-192.png /icons/icon-512.png /icons/icon-maskable-512.png / /icons/missing.png; do
+    printf '%-26s %-30s ' "$host" "$path"
+    curl -s -o /dev/null --max-time 15 -w '%{http_code} %{content_type}\n' "https://$host$path"
+  done
+done
+# expected, per host:
+#   /manifest.webmanifest         200 application/manifest+json
+#   /icons/icon-192.png           200 image/png        (the same for the other two icons)
+#   /                             302 text/html        (the Access login: still protected)
+#   /icons/missing.png            302 text/html        (not in the bypass: protected, as it should be)
+```
+
+Before the bypass exists every line says `302`. To make new icons, run `python3 scripts/make-icons.py` in `packages/web` (no libraries; it draws them from the logo in `public/heystack-logo-dark.svg`).
 
 ## Update
 
