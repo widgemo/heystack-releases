@@ -22,11 +22,13 @@ systemd.
 **Where does my data go?**
 Nowhere. Everything is stored in your own database on your own machine. There is no telemetry, no account with us
 and no update check. Heystack only connects to services you set up (hosting providers, GitHub, your own status
-check addresses, and Anthropic if you turn on AI queries). Details: [PRIVACY.md](PRIVACY.md).
+check addresses, and the AI provider you choose if you turn on AI queries). Details: [PRIVACY.md](PRIVACY.md).
 
 **Are the AI queries required?**
-No. They are off until you add an Anthropic API key. Without a key the feature is simply unavailable. When you ask a
-question, information about your projects is sent to Anthropic to answer it.
+No. They are off until you choose an AI provider in Settings, AI questions (Anthropic, OpenAI, Ollama, or an
+OpenAI-compatible endpoint such as a gateway in front of a model on your own network), or set an Anthropic API key. When you ask a
+question, information about your projects is sent to that provider to answer it: a cloud provider receives it over the
+internet; a model on your own network receives it without anything leaving your network.
 
 **How do I back up and restore?**
 The installer and the Docker setup make a daily backup. `heystack-backup` makes one now, `heystack-restore` restores

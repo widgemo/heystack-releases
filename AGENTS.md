@@ -5,7 +5,7 @@ and to deploy a branch to your own machine, without ever getting your password o
 
 ## What you can give an agent
 
-An access token has one of three levels. Create it in **Settings, Account, Access tokens** and choose the smallest
+An access token has one of three levels. Create it in **Settings, API tokens** (`/settings?tab=tokens`) and choose the smallest
 level that does the job:
 
 | Level | Can | Cannot |
@@ -25,6 +25,7 @@ extras can do exactly what it could before.
 | **Edit projects** (`projects:write`) | Create and change projects, including their folder on this machine, and their stacks, ports and hosting links | It cannot delete a project, and it cannot change whether tokens may deploy a project (that stays your decision) |
 | **Edit runbook steps (shell access)** (`runbook:write`) | Add, change, delete and reorder the steps a deployment runs, change a repository's address, and connect, change or disconnect a repository's Git Sync | **A script step is a shell command that runs on your machine.** A token with this can run any command there. Give it only to a tool you would trust with a login on that machine |
 | **See deployment output and script commands** (`logs:read`) | Read what each deployment step printed (`stdout`, `stderr`) and the commands of script steps | Build output can contain secrets. Without it, a token still sees whether each step passed, how long it took and its exit code |
+| **Run saved commands (on this machine)** (`commands:run`) | Run the commands you saved in **Settings, Commands** against a project, through the API or MCP, and follow them to the end | **A saved command runs on your machine**, as the user Heystack runs as. Only saved commands: the agent cannot send its own shell text. A command saved with *Ask before running* is refused unless the token has full access. Off by default |
 
 A token without `logs:read` gets runs and steps with the output and commands left out. Before this permission existed,
 **Read only** and **Read and deploy** tokens could see them: if an agent needs the output, create a new token with **See
@@ -40,7 +41,7 @@ A refused request answers `403` with a sentence that says what to change.
 
 ## Set it up (five minutes)
 
-1. In Heystack, **Settings, Account**, create a token named for the agent, level **Read and deploy**. Copy it now; it
+1. In Heystack, **Settings, API tokens** (`/settings?tab=tokens`), create a token named for the agent, level **Read and deploy**. Copy it now; it
    is shown once.
 2. Allow the project as described above.
 3. Give the agent two things: the address of your Heystack API (for example `https://heystack-api.example.com`, or
@@ -135,6 +136,11 @@ curl -s -H "Authorization: Bearer $TOKEN" "$HEYSTACK/api/v1/projects?q=myapp"
 # the steps of that runbook, in order
 curl -s -H "Authorization: Bearer $TOKEN" $HEYSTACK/api/v1/runbooks/RUNBOOK_ID
 
+# what Heystack would suggest for it (install, build, migrate, restart, health check), with a reason each; writes nothing.
+# The health check uses the project's own address (another runbook's check, a checked address, or its first port); a project
+# with no port gets none, and "notes" says so. A script step's command is included only with "See deployment output and script commands".
+curl -s -H "Authorization: Bearer $TOKEN" $HEYSTACK/api/v1/runbooks/RUNBOOK_ID/suggested-steps
+
 # change a project (needs the "Edit projects" permission); send only what changes, null clears a field
 curl -s -X PATCH -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   -d '{"description":"New text","pinned":true}' $HEYSTACK/api/v1/projects/PROJECT_ID
@@ -185,25 +191,30 @@ Account**. Check with `claude mcp list`, or ask the agent "which Heystack tools 
 
 | The agent should | Token | Tools it gets |
 |---|---|---|
-| Look at projects, runbooks and runs | **Read only** | `list_projects`, `get_project`, `get_runbook`, `get_run`, `list_runs`, `get_served_url`, `get_host_health`, `list_host_processes`, `list_host_events`, `list_host_alerts`, `get_host_metrics`, `get_host_timeline` |
+| Look at projects, runbooks and runs | **Read only** | `list_projects`, `get_project`, `get_runbook`, `suggest_runbook_steps`, `get_run`, `list_runs`, `get_served_url`, `get_host_health`, `list_host_processes`, `list_host_events`, `list_host_alerts`, `get_host_metrics`, `get_host_timeline` |
 | Ship a branch and see why it failed | **Read and deploy** + *See deployment output and script commands* | the above, `deploy_and_verify`, `start_run`, `get_run_logs` |
-| Also start, stop or restart a project's processes (for example to save memory) | **Read and deploy** | `start_project`, `stop_project`, `restart_project` |
+| Also start, stop or restart a project's processes (for example to save memory), and save pm2's list | **Read and deploy** | `start_project`, `stop_project`, `restart_project`, `save_pm2_list` |
 | Also keep project records up to date | add *Edit projects* | `create_project`, `update_project`, `set_project_stacks`, `set_project_ports`, `set_project_hosting` (and `set_project_repositories` with *Edit runbook steps*) |
 | Also change what a deployment runs, and connect Git Sync | add *Edit runbook steps (shell access)* | `get_git_sync` (read), `connect_git_sync`, `update_git_sync`, `disconnect_git_sync`, `set_runbook_steps`, `add_runbook_step`, `update_runbook_step`, `delete_runbook_step`, `reorder_runbook_steps` |
+| Also run your saved commands (tests, a cache clear, a log rotation) | add *Run saved commands (on this machine)*, and *See deployment output* to read what they printed | `list_commands` and `get_command_run` (read, every token has them), `run_command` |
 
 **Make the agent ask before it changes anything.** Every tool that changes something should be set to *ask* in your agent's
-permission settings, so you see each call before it runs: `start_run`, `deploy_and_verify`, `start_project`, `stop_project`, `restart_project`,
-`create_project`, `update_project`, `set_project_stacks`, `set_project_ports`, `set_project_hosting`, `set_project_repositories`, `connect_git_sync`, `update_git_sync`, `disconnect_git_sync`, `set_runbook_steps`, `add_runbook_step`, `update_runbook_step`, `delete_runbook_step`, `reorder_runbook_steps`.
+permission settings, so you see each call before it runs: `start_run`, `deploy_and_verify`, `start_project`, `stop_project`, `restart_project`, `save_pm2_list`,
+`create_project`, `update_project`, `set_project_stacks`, `set_project_ports`, `set_project_hosting`, `set_project_repositories`, `connect_git_sync`, `update_git_sync`, `disconnect_git_sync`, `set_runbook_steps`, `add_runbook_step`, `update_runbook_step`, `delete_runbook_step`, `reorder_runbook_steps`, `run_command`.
 In Claude Code, with the server added as `heystack`, that is in `.claude/settings.json`:
 
 ```json
-{ "permissions": { "ask": ["mcp__heystack__start_run", "mcp__heystack__deploy_and_verify", "mcp__heystack__start_project", "mcp__heystack__stop_project", "mcp__heystack__restart_project", "mcp__heystack__create_project", "mcp__heystack__update_project", "mcp__heystack__set_project_stacks", "mcp__heystack__set_project_ports", "mcp__heystack__set_project_hosting", "mcp__heystack__set_project_repositories", "mcp__heystack__connect_git_sync", "mcp__heystack__update_git_sync", "mcp__heystack__disconnect_git_sync", "mcp__heystack__set_runbook_steps", "mcp__heystack__add_runbook_step", "mcp__heystack__update_runbook_step", "mcp__heystack__delete_runbook_step", "mcp__heystack__reorder_runbook_steps"] } }
+{ "permissions": { "ask": ["mcp__heystack__start_run", "mcp__heystack__deploy_and_verify", "mcp__heystack__start_project", "mcp__heystack__stop_project", "mcp__heystack__restart_project", "mcp__heystack__save_pm2_list", "mcp__heystack__create_project", "mcp__heystack__update_project", "mcp__heystack__set_project_stacks", "mcp__heystack__set_project_ports", "mcp__heystack__set_project_hosting", "mcp__heystack__set_project_repositories", "mcp__heystack__connect_git_sync", "mcp__heystack__update_git_sync", "mcp__heystack__disconnect_git_sync", "mcp__heystack__set_runbook_steps", "mcp__heystack__add_runbook_step", "mcp__heystack__update_runbook_step", "mcp__heystack__delete_runbook_step", "mcp__heystack__reorder_runbook_steps", "mcp__heystack__run_command"] } }
 ```
 
 **Stopping a project** (`stop_project`) is on purpose and not downtime: it shows *Stopped (manual)* with your note and the
 token's name, sends no alert, and `start_project` brings it back (it shows Running once its checks pass). A project that is
 not served on this machine (hosted elsewhere, no local copy) is refused with a sentence; `process` limits the call to one pm2
-process. All three need the project to allow deploying with a token, like `start_run`.
+process. A project whose runbooks name no process is controlled through the pm2 programs matched to it by folder or port
+(`runtime.inferred` in `get_project`), with the same permission. All three need the project to allow deploying with a token, like `start_run`. `runtime.by` says who put a project
+in its state (your token's name, `external` for a start or stop outside Heystack, `pm2` when pm2 or the machine restarted)
+and `runtime.via` which Heystack feature did it (`mcp` for these tools). Heystack never stops a program it did not start: one
+started by hand with pm2 is adopted (Running, `by: "external"`); do not stop it to "fix" that.
 
 The last row is **shell access** to your machine: a script step is a command Heystack runs there. Give it only to an
 agent you would trust with a login. Deploying still needs the project to allow it (**Settings** tab of the project, or
@@ -240,6 +251,14 @@ a policy for `/mcp` with the action *Bypass* (Heystack's own token protects it),
 token with two more `--header` flags (`CF-Access-Client-Id` and `CF-Access-Client-Secret`). The installing guide has the
 steps.
 
+**Run a saved command.** `list_commands` with a `projectId` lists the commands the project gets (from your command library), each with
+`run`: whether this token could start it now and, if not, why. `run_command` with `projectId` and `commandId` starts it and answers at once
+with a `runId`; `get_command_run` with that `runId` and `wait_seconds` (up to 60) waits until `finished` is true and gives `status`, `exitCode`
+and, with *See deployment output*, the `output`. There is no way to send shell text: only what you saved runs. A command you saved with
+*Ask before running* is refused unless the token has full access, so a person checks those. Each start is in the project's history under
+the token's name. Over `/api/v1`: `GET /api/v1/projects/PROJECT_ID/commands`, `POST /api/v1/projects/PROJECT_ID/commands/COMMAND_ID/runs`
+(send `{}`), `GET /api/v1/command-runs/RUN_ID?wait_seconds=60` and `GET /api/v1/command-runs/RUN_ID/output`.
+
 ## Keep the inventory up to date from your repository
 
 Heystack's **inventory** is a map of the accounts, resources and credentials your projects depend on (a Vercel team, a database, an
@@ -249,7 +268,7 @@ Heystack never stores a secret value: only names and where each value is kept.
 
 **Set it up (about five minutes):**
 
-1. In Heystack, **Settings, Account**, create a token for the agent. Level **Read only** is enough; tick the two extra permissions
+1. In Heystack, **Settings, API tokens** (`/settings?tab=tokens`), create a token for the agent. Level **Read only** is enough; tick the two extra permissions
    **Read the inventory** and **Add to the inventory**. (Add **Edit projects** if the agent should also keep the project's own details
    up to date. Both inventory permissions are off by default, because the inventory holds login emails and costs.)
 2. Add Heystack to the agent as an MCP server, as in the section above.
@@ -262,7 +281,9 @@ Heystack never stores a secret value: only names and where each value is kept.
 **What the pasted text tells the agent** (about 20 lines, with the project's Heystack id filled in):
 
 - **Before** it creates an account, a key or a service: look at what is already linked (`get_project_stack`) and search for the name
-  (`search_inventory`), and use what exists.
+  (`search_inventory`), and use what exists. `search_inventory` also finds a credential by the environment variable it is kept as;
+  with `project` in `types` it lists every project that uses a match ("where is `SUPABASE_URL` used?"), and it can filter by provider,
+  kind, state, credentials expiring soon and things with no link.
 - **After** it creates or finds one: log it (`log_account`, `log_resource`, `log_credential`; they are safe to repeat) and link it to
   the project with `link_items`: a credential the project reads is `consumes` (with the variable it reads it as), one it creates for
   other projects is `issues`, a resource it runs on is `deployed_to`, another project it needs is `depends_on`. A service on your own
@@ -273,6 +294,10 @@ Heystack never stores a secret value: only names and where each value is kept.
 
 **What the text does not contain:** your inventory. It has the project's id and the tool names and nothing else, so it is safe in a
 repository that is public; the accounts, key names and addresses stay in Heystack and the agent reads them with its token.
+
+**Dates.** `log_resource` and `log_credential` also take dates as `YYYY-MM-DD`: a credential's `expiresOn`, `rotateEveryDays` and
+`reauthBy`, a domain's or certificate's `expiresOn`, a subscription's `renewsOn` and a bank link's `reauthBy` (Plaid, SimpleFIN).
+Heystack warns before each one; `heystack expiring` lists what is coming up.
 
 **What the agent can and cannot do.** With these permissions it can add and link; it cannot delete or archive. Everything it adds is
 marked **added by agent** in the inventory, so you can review it (and the project's history says which token did it). To see each
@@ -347,6 +372,17 @@ curl -H "Authorization: Bearer $HEYSTACK_TOKEN" http://localhost:3001/processes
 A read-only token is enough to look. Restarting, stopping or emptying the logs of a pm2 process
 (`POST /processes/{name}/restart`, `/stop`, `/flush-logs`) and changing what is watched need full access.
 
+**Will it come back after a pm2 restart?** pm2 brings back, after a pm2 restart or a reboot, only what its saved list
+(`dump.pm2`, written by `pm2 save`) holds. A program started by hand and never saved does not come back. `list_host_processes`
+(and `GET /api/v1/host/processes`) has `pm2Save`: `unsaved` (running, but not in the saved list or saved stopped: it would not
+come back), `stoppedButSaved` (stopped, but a restart would start it again), `plan` (what a save would add, remove and change)
+and `dumpState` (`ok`, `missing`: nothing was ever saved, `unreadable`: see `problem`). pm2 modules (`pm2 install`, such as
+pm2-logrotate) are listed in `modules`, never in `unsaved`: pm2 restores them from its module configuration, and `pm2 save`
+does not list them. After you start a program with pm2 by
+hand, or when `unsaved` is not empty, tell the user, and with their agreement call `save_pm2_list` with a project id (deploy
+access, and the project must allow deploying with a token; it saves every program pm2 runs, not only that project's, and is
+recorded in the project's history). By hand: `heystack pm2-save --dry-run`, then `heystack pm2-save`.
+
 ## Is it a good moment to restart?
 
 ```
@@ -355,7 +391,7 @@ heystack ready && sudo reboot
 curl -H "Authorization: Bearer $HEYSTACK_TOKEN" http://localhost:3001/host/readiness
 ```
 
-`safe` is false while a deployment is running or queued or Heystack is running a job check; `blockers` says which. The exit
+`safe` is false while a deployment or a PR check is running or queued or Heystack is running a job check; `blockers` says which. The exit
 code of `heystack ready` is 1 when it is not safe. Heystack never restarts the machine, and cannot see a backup or another
 program that runs outside Heystack. A read-only token is enough.
 
@@ -394,6 +430,6 @@ The body has `event` (`DEPLOY_SUCCEEDED`, `DEPLOY_FAILED`, `PROJECT_DOWN`, `PROJ
 - Starting a deployment can run build and install commands on your machine. Allow it only for projects where you are
   comfortable with that, and prefer **Read only** for anything that only needs to look. Think twice before ticking
   **Edit runbook steps (shell access)**.
-- Tokens do not expire by themselves. Revoke a token in **Settings, Account** when the agent is retired; it stops
+- Tokens do not expire by themselves. Revoke a token in **Settings, API tokens** (`/settings?tab=tokens`) when the agent is retired; it stops
   working at once.
 - Heystack never sends anything outside your network unless you set up a channel or an integration yourself.
